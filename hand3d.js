@@ -1,4 +1,4 @@
-// Dedicated SVG 3D fretboard & grounded left-hand renderer
+// Dedicated SVG 3D fretboard & smooth articulated left-hand renderer
 window.FretboardRenderer = (function () {
   const NS = "http://www.w3.org/2000/svg";
   const FRETS = 17;
@@ -24,14 +24,12 @@ window.FretboardRenderer = (function () {
   function fretX(f) {
     const clamped = Math.max(0, Math.min(FRETS, f));
     if (clamped === 0) return BOARD.x;
-    const w = BOARD.w / FRETS;
-    return BOARD.x + clamped * w;
+    return BOARD.x + (clamped / FRETS) * BOARD.w;
   }
 
   function fretCenterX(f) {
     if (f <= 0) return BOARD.x - 16;
-    const w = BOARD.w / FRETS;
-    return BOARD.x + (f - 0.5) * w;
+    return BOARD.x + ((f - 0.5) / FRETS) * BOARD.w;
   }
 
   function stringY(s) {
@@ -40,40 +38,132 @@ window.FretboardRenderer = (function () {
     return BOARD.y + pad + (s / (STRINGS - 1)) * span;
   }
 
+  function clamp(val, min, max) {
+    return Math.max(min, Math.min(max, val));
+  }
+
+  const initX = fretCenterX(3);
+  const initY = stringY(3);
+  const fretW = BOARD.w / FRETS;
+
+  let lastTime = 0;
   let state = {
-    handX: fretCenterX(3),
-    handY: stringY(1),
-    targetX: fretCenterX(3),
-    targetY: stringY(1),
-    finger: 1,
-    activeString: 1,
+    handX: initX,
+    handY: initY,
+    targetHandX: initX,
+    targetHandY: initY,
+    activeString: 3,
     activeFret: 3,
+    finger: 1,
+    tech: "",
     isSlide: false,
+    isHammerPull: false,
+    isBend: false,
     showHand: true,
-    pressAmt: 0
+    bendOffset: 0,
+    targetBend: 0,
+    fingers: [1, 2, 3, 4].map((idx) => ({
+      id: idx,
+      x: initX + (idx - 1) * fretW * 0.86,
+      y: initY - 22,
+      targetX: initX + (idx - 1) * fretW * 0.86,
+      targetY: initY - 22,
+      press: 0,
+      targetPress: 0
+    }))
   };
+
+  function computeFingerTargets(fret, stringIdx, fingerNum, tech) {
+    const cx = fretCenterX(fret);
+    const cy = stringY(stringIdx);
+    const actFinger = fingerNum > 0 ? clamp(fingerNum, 1, 4) : 1;
+    const anchorFret = fret > 0 ? fret : 1;
+
+    // Anchor palm slightly behind the active fret so fingers curl forward naturally
+    const targetHandX = clamp(
+      fretCenterX(anchorFret) + (2.5 - actFinger) * fretW * 0.45,
+      BOARD.x + 28,
+      BOARD.x + BOARD.w - 40
+    );
+    const targetHandY = clamp(cy - 10, BOARD.y + 20, BOARD.y + BOARD.h - 20);
+
+    state.fingers.forEach((fState) => {
+      const delta = fState.id - actFinger;
+      const estFret = clamp(anchorFret + delta, 0, FRETS);
+      const isActive = fret > 0 && fState.id === actFinger;
+
+      if (isActive) {
+        fState.targetX = cx;
+        fState.targetY = cy;
+        fState.targetPress = tech === "H" || tech === "P" ? 1.15 : 1;
+      } else {
+        // Resting fingers stay near adjacent frets and hover smoothly off the strings
+        const hoverString = clamp(stringIdx - 1.1 + Math.abs(delta) * 0.35, 0, STRINGS - 1);
+        fState.targetX = clamp(
+          fretCenterX(estFret) + delta * 4,
+          BOARD.x - 10,
+          BOARD.x + BOARD.w - 8
+        );
+        fState.targetY = stringY(hoverString) - (tech === "H" && delta === 0 ? 18 : 6);
+        fState.targetPress = 0.12;
+      }
+    });
+
+    return { targetHandX, targetHandY };
+  }
 
   function setTarget(note) {
     if (!note) return;
-    const isSlide = note.tech === "/" || note.tech === "\\";
-    state.isSlide = isSlide;
-    state.activeString = Math.max(0, Math.min(5, note.s ?? 0));
-    state.activeFret = Math.max(0, Math.min(FRETS, note.f ?? 0));
-    state.finger = note.finger || (state.activeFret === 0 ? 0 : Math.min(4, Math.max(1, (state.activeFret % 4) || 1)));
-    state.targetX = fretCenterX(state.activeFret);
-    state.targetY = stringY(state.activeString);
-    state.pressAmt = 1;
+    const s = clamp(note.s ?? 0, 0, STRINGS - 1);
+    const f = clamp(note.f ?? 0, 0, FRETS);
+    const tech = note.tech || "";
+    const finger = note.finger || (f === 0 ? 0 : clamp((f % 4) || 1, 1, 4));
+
+    state.activeString = s;
+    state.activeFret = f;
+    state.finger = finger;
+    state.tech = tech;
+    state.isSlide = tech === "/" || tech === "\\";
+    state.isHammerPull = tech === "H" || tech === "P";
+    state.isBend = tech === "b";
+
+    const { targetHandX, targetHandY } = computeFingerTargets(f, s, finger, tech);
+    state.targetHandX = targetHandX;
+    state.targetHandY = targetHandY;
+    state.targetBend = state.isBend ? -11 : 0;
   }
 
   function setShowHand(flag) {
-    state.showHand = flag;
+    state.showHand = Boolean(flag);
   }
 
-  function stepAnimation() {
-    const ease = state.isSlide ? 0.28 : 0.2;
-    state.handX += (state.targetX - state.handX) * ease;
-    state.handY += (state.targetY - state.handY) * ease;
-    state.pressAmt *= 0.9;
+  function stepAnimation(nowMs) {
+    if (!lastTime) lastTime = nowMs;
+    const dt = clamp((nowMs - lastTime) / 1000, 0.001, 0.05);
+    lastTime = nowMs;
+
+    const handRate = state.isSlide ? 16 : 9.5;
+    const handAlpha = 1 - Math.exp(-handRate * dt);
+    state.handX += (state.targetHandX - state.handX) * handAlpha;
+    state.handY += (state.targetHandY - state.handY) * handAlpha;
+
+    const bendAlpha = 1 - Math.exp(-10 * dt);
+    state.bendOffset += (state.targetBend - state.bendOffset) * bendAlpha;
+    if (Math.abs(state.targetBend) > 0 && Math.abs(state.bendOffset - state.targetBend) < 1.2) {
+      state.targetBend = 0;
+    }
+
+    state.fingers.forEach((fState) => {
+      const isAct = state.activeFret > 0 && fState.id === state.finger;
+      const posRate = state.isSlide ? 18 : (isAct ? 14 : 7.5);
+      const pressRate = state.isHammerPull ? 19 : 11;
+      const posAlpha = 1 - Math.exp(-posRate * dt);
+      const pressAlpha = 1 - Math.exp(-pressRate * dt);
+
+      fState.x += (fState.targetX - fState.x) * posAlpha;
+      fState.y += (fState.targetY - fState.y) * posAlpha;
+      fState.press += (fState.targetPress - fState.press) * pressAlpha;
+    });
   }
 
   function drawDefs(svg) {
@@ -84,214 +174,9 @@ window.FretboardRenderer = (function () {
     el("stop", { offset: "100%", "stop-color": "var(--fret-wood-bot)" }, wood);
 
     const skin = el("linearGradient", { id: "skinGrad", x1: "0%", y1: "0%", x2: "100%", y2: "100%" }, defs);
-    el("stop", { offset: "0%", "stop-color": "#ffe1cc" }, skin);
-    el("stop", { offset: "60%", "stop-color": "#f4c2a3" }, skin);
-    el("stop", { offset: "100%", "stop-color": "#df9f7e" }, skin);
+    el("stop", { offset: "0%", "stop-color": "#ffe5d2" }, skin);
+    el("stop", { offset: "55%", "stop-color": "#f3c1a2" }, skin);
+    el("stop", { offset: "100%", "stop-color": "#d69473" }, skin);
 
-    const cuff = el("linearGradient", { id: "cuffGrad", x1: "0%", y1: "0%", x2: "100%", y2: "100%" }, defs);
-    el("stop", { offset: "0%", "stop-color": "#3c3b4c" }, cuff);
-    el("stop", { offset: "100%", "stop-color": "#23222e" }, cuff);
-
-    const shadow = el("filter", { id: "softShadow", x: "-20%", y: "-20%", width: "140%", height: "140%" }, defs);
-    el("feDropShadow", { dx: "0", dy: "5", stdDeviation: "4", "flood-color": "#2b1d2c", "flood-opacity": "0.22" }, shadow);
-  }
-
-  function drawBoard(svg, onPluck) {
-    const g = el("g", {}, svg);
-    el("rect", {
-      x: BOARD.x, y: BOARD.y + 8, width: BOARD.w, height: BOARD.h, rx: 14,
-      fill: "rgba(45,31,46,0.18)"
-    }, g);
-    el("rect", {
-      x: BOARD.x, y: BOARD.y, width: BOARD.w, height: BOARD.h, rx: 12,
-      fill: "url(#woodGrad)", stroke: "#2d1f2e", "stroke-width": 2.5
-    }, g);
-
-    for (let i = 0; i < 6; i++) {
-      const gy = BOARD.y + 20 + i * 26;
-      el("path", {
-        d: `M ${BOARD.x + 12} ${gy} Q ${BOARD.x + BOARD.w * 0.5} ${gy + (i % 2 === 0 ? 5 : -5)} ${BOARD.x + BOARD.w - 12} ${gy}`,
-        fill: "none", stroke: "rgba(255,255,255,0.16)", "stroke-width": 2
-      }, g);
-    }
-
-    INLAYS.forEach((f) => {
-      const cx = fretCenterX(f);
-      if (f === 12) {
-        el("circle", { cx, cy: BOARD.y + BOARD.h * 0.3, r: 8, fill: "#fffdf8", opacity: 0.92, stroke: "#b7cabf", "stroke-width": 1.2 }, g);
-        el("circle", { cx, cy: BOARD.y + BOARD.h * 0.7, r: 8, fill: "#fffdf8", opacity: 0.92, stroke: "#b7cabf", "stroke-width": 1.2 }, g);
-      } else {
-        el("circle", { cx, cy: BOARD.y + BOARD.h * 0.5, r: 8.5, fill: "#fffdf8", opacity: 0.92, stroke: "#b7cabf", "stroke-width": 1.2 }, g);
-      }
-    });
-
-    for (let f = 1; f <= FRETS; f++) {
-      const x = fretX(f);
-      el("line", { x1: x + 2, y1: BOARD.y + 2, x2: x + 2, y2: BOARD.y + BOARD.h - 2, stroke: "rgba(35,28,35,0.38)", "stroke-width": 2.5 }, g);
-      el("line", { x1: x, y1: BOARD.y + 2, x2: x, y2: BOARD.y + BOARD.h - 2, stroke: "#f8f4ea", "stroke-width": 3.2 }, g);
-      el("line", { x1: x - 1, y1: BOARD.y + 2, x2: x - 1, y2: BOARD.y + BOARD.h - 2, stroke: "#ffffff", "stroke-width": 1.1 }, g);
-    }
-
-    el("rect", {
-      x: BOARD.x - 10, y: BOARD.y - 2, width: 12, height: BOARD.h + 4, rx: 4,
-      fill: "var(--nut-color)", stroke: "#2d1f2e", "stroke-width": 2
-    }, g);
-
-    for (let f = 1; f <= FRETS; f++) {
-      const cx = fretCenterX(f);
-      const isAct = f === state.activeFret;
-      if (isAct) {
-        el("rect", {
-          x: cx - 16, y: BOARD.y + BOARD.h + 14, width: 32, height: 24, rx: 12,
-          fill: "#ffbe5c", stroke: "#2d1f2e", "stroke-width": 1.8
-        }, g);
-      }
-      const txt = el("text", {
-        x: cx, y: BOARD.y + BOARD.h + 31,
-        "text-anchor": "middle",
-        "font-size": isAct ? "14" : "13",
-        "font-weight": isAct ? "700" : "600",
-        fill: isAct ? "#2d1f2e" : "var(--text-sub)"
-      }, g);
-      txt.textContent = String(f);
-    }
-
-    for (let s = 0; s < STRINGS; s++) {
-      const y = stringY(s);
-      for (let f = 0; f <= FRETS; f++) {
-        const hitX = f === 0 ? BOARD.x - 28 : fretX(f - 1);
-        const hitW = f === 0 ? 28 : BOARD.w / FRETS;
-        const hit = el("rect", {
-          x: hitX, y: y - 14, width: hitW, height: 28,
-          fill: "transparent", cursor: "pointer"
-        }, g);
-        hit.addEventListener("pointerdown", () => {
-          if (onPluck) onPluck(s, f);
-        });
-      }
-    }
-  }
-
-  function drawStrings(svg) {
-    const g = el("g", {}, svg);
-    // Match tab order: s = 0 is top (E), s = 5 is bottom (e)
-    const names = ["E", "A", "D", "G", "B", "e"];
-    for (let s = 0; s < STRINGS; s++) {
-      const y = stringY(s);
-      const thick = 3.8 - s * 0.45;
-      const isAct = s === state.activeString && state.activeFret > 0;
-      const defl = isAct ? 3.2 + state.pressAmt * 2 : 0;
-
-      el("path", {
-        d: `M ${BOARD.x - 8} ${y + 3} Q ${state.handX} ${y + 3 + defl} ${BOARD.x + BOARD.w} ${y + 3}`,
-        fill: "none", stroke: "rgba(35,28,35,0.22)", "stroke-width": thick
-      }, g);
-
-      el("path", {
-        d: `M ${BOARD.x - 8} ${y} Q ${state.handX} ${y + defl} ${BOARD.x + BOARD.w} ${y}`,
-        fill: "none",
-        stroke: s === state.activeString ? "#fff8d6" : "#f5efe6",
-        "stroke-width": thick
-      }, g);
-
-      const lbl = el("text", {
-        x: 24, y: y + 5, "font-size": "14", "font-weight": "700",
-        "text-anchor": "middle", fill: "var(--text-sub)"
-      }, g);
-      lbl.textContent = names[s];
-    }
-  }
-
-  function drawSlideTrail(svg) {
-    if (!state.isSlide || state.activeFret === 0) return;
-    const cx = fretCenterX(state.activeFret);
-    const cy = stringY(state.activeString);
-    el("line", {
-      x1: state.handX, y1: cy, x2: cx, y2: cy,
-      stroke: "#ffd166", "stroke-width": 8, "stroke-linecap": "round", opacity: 0.65
-    }, svg);
-  }
-
-  function drawLeftHand(svg) {
-    if (!state.showHand) return;
-    const g = el("g", { filter: "url(#softShadow)" }, svg);
-    const fretW = BOARD.w / FRETS;
-    const targetX = fretCenterX(state.activeFret);
-    const targetY = stringY(state.activeString);
-    const hx = state.handX;
-    const hy = state.handY;
-    const actFinger = state.finger || 1;
-
-    // Angled forearm & cuff entering from upper-right
-    const cuffBaseX = hx + 115;
-    const cuffBaseY = 34;
-
-    el("path", {
-      d: `M ${hx - 54} ${58} Q ${hx + 12} ${18} ${cuffBaseX + 18} ${cuffBaseY - 8} L ${cuffBaseX + 34} ${cuffBaseY + 30} Q ${hx + 18} ${84} ${hx - 36} ${82} Z`,
-      fill: "url(#skinGrad)", stroke: "#9c6d56", "stroke-width": 1.6
-    }, g);
-
-    el("polygon", {
-      points: `${cuffBaseX + 8},${cuffBaseY - 12} ${cuffBaseX + 32},${cuffBaseY - 22} ${cuffBaseX + 48},${cuffBaseY + 24} ${cuffBaseX + 24},${cuffBaseY + 36}`,
-      fill: "#ffffff", stroke: "#3a3540", "stroke-width": 1.5
-    }, g);
-    el("polygon", {
-      points: `${cuffBaseX + 26},${cuffBaseY - 20} ${cuffBaseX + 145},${cuffBaseY - 64} ${cuffBaseX + 162},${cuffBaseY - 8} ${cuffBaseX + 42},${cuffBaseY + 26}`,
-      fill: "url(#cuffGrad)", stroke: "#1c1b24", "stroke-width": 1.6
-    }, g);
-
-    // Position each finger relative to the active finger so tips stay grounded without stretching
-    for (let i = 1; i <= 4; i++) {
-      const isAct = i === actFinger && state.activeFret > 0;
-      const fretOffset = (i - actFinger) * fretW * 0.92;
-      const fx = Math.max(BOARD.x - 12, Math.min(BOARD.x + BOARD.w - 10, hx + fretOffset));
-
-      // Active finger locks directly onto the target string; resting fingers hover slightly above fretboard
-      const restY = Math.max(BOARD.y + 12, Math.min(BOARD.y + BOARD.h - 14, hy - 14 + (i - actFinger) * 6));
-      const fy = isAct ? targetY : restY;
-      const topY = Math.max(44, fy - 42);
-
-      // Grounded contact shadow on string/fretboard
-      el("ellipse", {
-        cx: fx, cy: fy + 3, rx: isAct ? 12 : 8, ry: isAct ? 5 : 3.5,
-        fill: "rgba(35,20,32,0.32)"
-      }, g);
-
-      // Articulated finger body
-      el("path", {
-        d: `M ${fx - 9} ${topY} C ${fx - 10} ${(topY + fy) * 0.55}, ${fx - 8} ${fy - 5}, ${fx} ${fy + 1} C ${fx + 8} ${fy - 5}, ${fx + 10} ${(topY + fy) * 0.55}, ${fx + 9} ${topY} Z`,
-        fill: "url(#skinGrad)", stroke: "#9c6d56", "stroke-width": 1.5
-      }, g);
-
-      // Single badge on active fingertip (no duplicate overlapping circles)
-      if (isAct) {
-        const badgeColor = FINGER_COLORS[i] || "#ffbe5c";
-        el("circle", { cx: targetX, cy: targetY, r: 11.5, fill: badgeColor, stroke: "#2d1f2e", "stroke-width": 2 }, g);
-        const nt = el("text", {
-          x: targetX, y: targetY + 4, "text-anchor": "middle", "font-size": "11.5", "font-weight": "700", fill: "#261b26"
-        }, g);
-        nt.textContent = String(i);
-      }
-    }
-
-    if (state.activeFret === 0) {
-      el("circle", { cx: targetX, cy: targetY, r: 10, fill: "#fff3d6", stroke: "#2d1f2e", "stroke-width": 2 }, g);
-      const nt = el("text", {
-        x: targetX, y: targetY + 4, "text-anchor": "middle", "font-size": "11", "font-weight": "700", fill: "#261b26"
-      }, g);
-      nt.textContent = "0";
-    }
-  }
-
-  function render(svg, onPluck) {
-    stepAnimation();
-    while (svg.firstChild) svg.removeChild(svg.firstChild);
-    drawDefs(svg);
-    drawBoard(svg, onPluck);
-    drawStrings(svg);
-    drawSlideTrail(svg);
-    drawLeftHand(svg);
-  }
-
-  return { render, setTarget, setShowHand };
-})();
+    const fingerGrad = el("linearGradient", { id: "fingerGrad", x1: "0%", y1: "0%", x2: "0%", y2: "100%" }, defs);
+    el("
