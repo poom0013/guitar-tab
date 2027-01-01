@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Tap Guide Studio — Pastel 3D Guitar Trainer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="theme-pastel">
+  <div id="error-banner" class="error-banner hidden" role="alert">
+    <span id="error-text"></span>
+    <button id="error-close" type="button">✕</button>
+  </div>
+
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="card header-card">
+      <div class="brand-row">
+        <div>
+          <div class="eyebrow">🎸 Tap Guide Studio • Pastel Edition</div>
+          <h1 id="song-title">คืนจันทร์ (Intro + Solo)</h1>
+          <div id="song-artist" class="subtitle">LOSO / Sek Loso</div>
+        </div>
+        <div class="header-actions">
+          <label class="pill-btn mint" for="audio-upload">
+            🎧 เปิดเพลง MP3/WAV
+            <input id="audio-upload" type="file" accept="audio/*" hidden />
+          </label>
+          <a id="yt-link" class="pill-btn peach" href="https://www.youtube.com/results?search_query=คืนจันทร์+LOSO+guitar+tab" target="_blank" rel="noopener">
+            ▶ YouTube
+          </a>
+          <button id="theme-toggle" class="pill-btn lavender" type="button">Dark Studio</button>
+        </div>
+      </div>
+
+      <div class="selector-row">
+        <label class="inline-label" for="song-select">เลือกเพลง:</label>
+        <select id="song-select" class="select-box"></select>
+        <div id="section-jumps" class="section-jumps"></div>
+        <button id="toggle-hand" class="pill-btn cream" type="button">✋ มือซ้าย 3D: เปิด</button>
+      </div>
+    </header>
+
+    <!-- Main Fretboard + 3D Hand -->
+    <main class="card stage-card">
+      <div class="stage-meta">
+        <div class="meta-left">
+          <span id="badge-section" class="chip accent">Intro</span>
+          <span id="badge-chord" class="chip">คอร์ด: Cmaj7</span>
+          <span id="badge-pos" class="chip soft">แตะสาย/เฟรตเพื่อดีดฟังเสียงได้</span>
+        </div>
+        <div class="finger-legend">
+          <span class="f-dot f1">1 ชี้</span>
+          <span class="f-dot f2">2 กลาง</span>
+          <span class="f-dot f3">3 นาง</span>
+          <span class="f-dot f4">4 ก้อย</span>
+        </div>
+      </div>
+
+      <div class="fretboard-wrap">
+        <svg id="fretboard-svg" viewBox="0 0 1160 360" preserveAspectRatio="xMidYMid meet" aria-label="คอกีตาร์สีเขียวพาสเทล 17 เฟรตพร้อมมือซ้าย 3D"></svg>
+      </div>
+    </main>
+
+    <!-- Scrolling Tab View -->
+    <section class="card tab-card">
+      <div class="tab-header">
+        <span class="tab-title">แท็บกีตาร์ 6 สาย (e–E) • H = Hammer-on • P = Pull-off • / \ = Slide • b = Bend</span>
+        <div class="tab-tools">
+          <button id="open-import" class="pill-btn small cream" type="button">📥 นำเข้า ASCII Tab</button>
+          <span id="step-indicator" class="chip soft">0 / 0</span>
+        </div>
+      </div>
+      <div class="tab-wrap">
+        <svg id="tab-svg" viewBox="0 0 1100 180" preserveAspectRatio="xMidYMid meet" aria-label="แท็บกีตาร์เลื่อนแนวนอน"></svg>
+      </div>
+    </section>
+
+    <!-- Transport Controls -->
+    <footer class="card controls-card">
+      <div class="transport-group">
+        <button id="play-btn" class="pill-btn big mint" type="button">▶ เล่น</button>
+        <button id="reset-btn" class="pill-btn big cream" type="button">⏮ รีเซ็ต</button>
+        <button id="loop-btn" class="pill-btn big sky" type="button">🔁 ลูป: เปิด</button>
+        <button id="metro-btn" class="pill-btn big peach" type="button">🥁 เมโทรนอม: ปิด</button>
+      </div>
+
+      <div class="sliders-group">
+        <label class="slider-item">
+          <span>BPM: <strong id="bpm-val">76</strong></span>
+          <input id="bpm-slider" type="range" min="40" max="160" value="76" />
+        </label>
+        <div class="speed-group">
+          <button class="speed-btn" data-speed="0.5" type="button">0.5x</button>
+          <button class="speed-btn" data-speed="0.75" type="button">0.75x</button>
+          <button class="speed-btn active" data-speed="1" type="button">1x</button>
+        </div>
+      </div>
+
+      <div id="audio-bar" class="audio-bar hidden">
+        <span id="audio-name" class="audio-name">ไม่มีไฟล์เสียง</span>
+        <audio id="real-audio" controls></audio>
+        <label class="slider-item compact">
+          <span>บาลานซ์เพลง</span>
+          <input id="audio-vol" type="range" min="0" max="1" step="0.05" value="0.7" />
+        </label>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Import ASCII Tab Modal -->
+  <div id="import-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box card">
+      <h2>📥 นำเข้าแท็บแบบ ASCII (รองรับ h, p, /, \, b)</h2>
+      <p class="hint">วางแท็บ 6 สาย (เรียงจากสาย e บนสุดลงไปสาย E ล่างสุด) แล้วกด "โหลดลงแท็บ"</p>
+      <input id="import-title" class="text-input" placeholder="ชื่อเพลงที่ต้องการบันทึก เช่น ซมซาน (ท่อนฮิต)" />
+      <textarea id="import-textarea" rows="8" placeholder="e|---0---1-0-----------|&#10;B|-----------1-0-------|&#10;G|-----0---------2/4---|&#10;D|---2-----------------|&#10;A|-3-------------------|&#10;E|---------------------|"></textarea>
+      <div class="modal-actions">
+        <button id="import-cancel" class="pill-btn cream" type="button">ยกเลิก</button>
+        <button id="import-confirm" class="pill-btn mint" type="button">โหลดลงแท็บ</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="songs.js"></script>
+  <script src="audio.js"></script>
+  <script src="hand3d.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
