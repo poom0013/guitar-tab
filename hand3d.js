@@ -57,11 +57,11 @@ window.FretboardRenderer = (function () {
     if (!note) return;
     const isSlide = note.tech === "/" || note.tech === "\\";
     state.isSlide = isSlide;
-    state.activeString = note.s;
-    state.activeFret = note.f;
-    state.finger = note.finger || Math.min(4, Math.max(1, (note.f % 4) || 1));
-    state.targetX = fretCenterX(note.f);
-    state.targetY = stringY(note.s);
+    state.activeString = Math.max(0, Math.min(5, note.s ?? 0));
+    state.activeFret = Math.max(0, Math.min(FRETS, note.f ?? 0));
+    state.finger = note.finger || (state.activeFret === 0 ? 0 : Math.min(4, Math.max(1, (state.activeFret % 4) || 1)));
+    state.targetX = fretCenterX(state.activeFret);
+    state.targetY = stringY(state.activeString);
     state.pressAmt = 1;
   }
 
@@ -70,10 +70,10 @@ window.FretboardRenderer = (function () {
   }
 
   function stepAnimation() {
-    const ease = state.isSlide ? 0.24 : 0.16;
+    const ease = state.isSlide ? 0.28 : 0.2;
     state.handX += (state.targetX - state.handX) * ease;
     state.handY += (state.targetY - state.handY) * ease;
-    state.pressAmt *= 0.92;
+    state.pressAmt *= 0.9;
   }
 
   function drawDefs(svg) {
@@ -93,12 +93,11 @@ window.FretboardRenderer = (function () {
     el("stop", { offset: "100%", "stop-color": "#23222e" }, cuff);
 
     const shadow = el("filter", { id: "softShadow", x: "-20%", y: "-20%", width: "140%", height: "140%" }, defs);
-    el("feDropShadow", { dx: "0", dy: "6", stdDeviation: "5", "flood-color": "#2b1d2c", "flood-opacity": "0.24" }, shadow);
+    el("feDropShadow", { dx: "0", dy: "5", stdDeviation: "4", "flood-color": "#2b1d2c", "flood-opacity": "0.22" }, shadow);
   }
 
   function drawBoard(svg, onPluck) {
     const g = el("g", {}, svg);
-    // Drop shadow & main mint fretboard
     el("rect", {
       x: BOARD.x, y: BOARD.y + 8, width: BOARD.w, height: BOARD.h, rx: 14,
       fill: "rgba(45,31,46,0.18)"
@@ -108,7 +107,6 @@ window.FretboardRenderer = (function () {
       fill: "url(#woodGrad)", stroke: "#2d1f2e", "stroke-width": 2.5
     }, g);
 
-    // Subtle wood grain
     for (let i = 0; i < 6; i++) {
       const gy = BOARD.y + 20 + i * 26;
       el("path", {
@@ -117,7 +115,6 @@ window.FretboardRenderer = (function () {
       }, g);
     }
 
-    // Pearl inlays
     INLAYS.forEach((f) => {
       const cx = fretCenterX(f);
       if (f === 12) {
@@ -128,7 +125,6 @@ window.FretboardRenderer = (function () {
       }
     });
 
-    // Fret wire dividers 1-17
     for (let f = 1; f <= FRETS; f++) {
       const x = fretX(f);
       el("line", { x1: x + 2, y1: BOARD.y + 2, x2: x + 2, y2: BOARD.y + BOARD.h - 2, stroke: "rgba(35,28,35,0.38)", "stroke-width": 2.5 }, g);
@@ -136,13 +132,11 @@ window.FretboardRenderer = (function () {
       el("line", { x1: x - 1, y1: BOARD.y + 2, x2: x - 1, y2: BOARD.y + BOARD.h - 2, stroke: "#ffffff", "stroke-width": 1.1 }, g);
     }
 
-    // Thick ivory nut at fret 0
     el("rect", {
       x: BOARD.x - 10, y: BOARD.y - 2, width: 12, height: BOARD.h + 4, rx: 4,
       fill: "var(--nut-color)", stroke: "#2d1f2e", "stroke-width": 2
     }, g);
 
-    // Fret numbers below neck
     for (let f = 1; f <= FRETS; f++) {
       const cx = fretCenterX(f);
       const isAct = f === state.activeFret;
@@ -162,7 +156,6 @@ window.FretboardRenderer = (function () {
       txt.textContent = String(f);
     }
 
-    // Interactive invisible hit zones
     for (let s = 0; s < STRINGS; s++) {
       const y = stringY(s);
       for (let f = 0; f <= FRETS; f++) {
@@ -181,20 +174,19 @@ window.FretboardRenderer = (function () {
 
   function drawStrings(svg) {
     const g = el("g", {}, svg);
-    const names = ["E", "B", "G", "D", "A", "e"].reverse(); // top is low E (6)
+    // Match tab order: s = 0 is top (E), s = 5 is bottom (e)
+    const names = ["E", "A", "D", "G", "B", "e"];
     for (let s = 0; s < STRINGS; s++) {
       const y = stringY(s);
       const thick = 3.8 - s * 0.45;
       const isAct = s === state.activeString && state.activeFret > 0;
-      const defl = isAct ? 3.5 + state.pressAmt * 2 : 0;
+      const defl = isAct ? 3.2 + state.pressAmt * 2 : 0;
 
-      // Shadow
       el("path", {
         d: `M ${BOARD.x - 8} ${y + 3} Q ${state.handX} ${y + 3 + defl} ${BOARD.x + BOARD.w} ${y + 3}`,
         fill: "none", stroke: "rgba(35,28,35,0.22)", "stroke-width": thick
       }, g);
 
-      // Actual string
       el("path", {
         d: `M ${BOARD.x - 8} ${y} Q ${state.handX} ${y + defl} ${BOARD.x + BOARD.w} ${y}`,
         fill: "none",
@@ -202,7 +194,6 @@ window.FretboardRenderer = (function () {
         "stroke-width": thick
       }, g);
 
-      // String name label on left
       const lbl = el("text", {
         x: 24, y: y + 5, "font-size": "14", "font-weight": "700",
         "text-anchor": "middle", fill: "var(--text-sub)"
@@ -211,90 +202,84 @@ window.FretboardRenderer = (function () {
     }
   }
 
-  function drawActiveMarker(svg) {
-    const g = el("g", {}, svg);
+  function drawSlideTrail(svg) {
+    if (!state.isSlide || state.activeFret === 0) return;
     const cx = fretCenterX(state.activeFret);
     const cy = stringY(state.activeString);
-    const color = FINGER_COLORS[state.finger] || "#ffbe5c";
-
-    // Slide glow trail
-    if (state.isSlide) {
-      el("line", {
-        x1: state.handX, y1: cy, x2: cx, y2: cy,
-        stroke: "#ffd166", "stroke-width": 8, "stroke-linecap": "round", opacity: 0.65
-      }, g);
-    }
-
-    el("circle", { cx, cy, r: 16, fill: color, opacity: 0.28 }, g);
-    el("circle", { cx, cy, r: 11, fill: color, stroke: "#2d1f2e", "stroke-width": 2 }, g);
-    const txt = el("text", {
-      x: cx, y: cy + 4.5, "text-anchor": "middle", "font-size": "12", "font-weight": "700", fill: "#261b26"
-    }, g);
-    txt.textContent = state.activeFret === 0 ? "0" : String(state.finger);
+    el("line", {
+      x1: state.handX, y1: cy, x2: cx, y2: cy,
+      stroke: "#ffd166", "stroke-width": 8, "stroke-linecap": "round", opacity: 0.65
+    }, svg);
   }
 
   function drawLeftHand(svg) {
     if (!state.showHand) return;
     const g = el("g", { filter: "url(#softShadow)" }, svg);
+    const fretW = BOARD.w / FRETS;
+    const targetX = fretCenterX(state.activeFret);
+    const targetY = stringY(state.activeString);
     const hx = state.handX;
     const hy = state.handY;
-    const liftY = state.isSlide ? 0 : -state.pressAmt * 4;
+    const actFinger = state.finger || 1;
 
     // Angled forearm & cuff entering from upper-right
-    const cuffBaseX = hx + 110;
-    const cuffBaseY = 44;
+    const cuffBaseX = hx + 115;
+    const cuffBaseY = 34;
 
-    // Palm / Wrist
     el("path", {
-      d: `M ${hx - 48} ${66} Q ${hx + 10} ${24} ${cuffBaseX + 18} ${cuffBaseY - 8} L ${cuffBaseX + 34} ${cuffBaseY + 34} Q ${hx + 18} ${96} ${hx - 34} ${94} Z`,
+      d: `M ${hx - 54} ${58} Q ${hx + 12} ${18} ${cuffBaseX + 18} ${cuffBaseY - 8} L ${cuffBaseX + 34} ${cuffBaseY + 30} Q ${hx + 18} ${84} ${hx - 36} ${82} Z`,
       fill: "url(#skinGrad)", stroke: "#9c6d56", "stroke-width": 1.6
     }, g);
 
-    // Crisp white shirt cuff + dark sleeve
     el("polygon", {
-      points: `${cuffBaseX + 8},${cuffBaseY - 12} ${cuffBaseX + 32},${cuffBaseY - 22} ${cuffBaseX + 48},${cuffBaseY + 28} ${cuffBaseX + 24},${cuffBaseY + 40}`,
+      points: `${cuffBaseX + 8},${cuffBaseY - 12} ${cuffBaseX + 32},${cuffBaseY - 22} ${cuffBaseX + 48},${cuffBaseY + 24} ${cuffBaseX + 24},${cuffBaseY + 36}`,
       fill: "#ffffff", stroke: "#3a3540", "stroke-width": 1.5
     }, g);
     el("polygon", {
-      points: `${cuffBaseX + 26},${cuffBaseY - 20} ${cuffBaseX + 140},${cuffBaseY - 65} ${cuffBaseX + 158},${cuffBaseY - 6} ${cuffBaseX + 42},${cuffBaseY + 30}`,
+      points: `${cuffBaseX + 26},${cuffBaseY - 20} ${cuffBaseX + 145},${cuffBaseY - 64} ${cuffBaseX + 162},${cuffBaseY - 8} ${cuffBaseX + 42},${cuffBaseY + 26}`,
       fill: "url(#cuffGrad)", stroke: "#1c1b24", "stroke-width": 1.6
     }, g);
 
-    // 4 curled articulated fingers grounded onto strings
-    const offsets = [-34, -12, 12, 34];
+    // Position each finger relative to the active finger so tips stay grounded without stretching
     for (let i = 1; i <= 4; i++) {
-      const isAct = i === state.finger;
-      const fx = hx + offsets[i - 1];
-      const fy = isAct ? hy + liftY : Math.min(BOARD.y + BOARD.h - 22, BOARD.y + 42 + (i % 2) * 14);
-      const topY = 66 + Math.abs(i - 2.5) * 4;
+      const isAct = i === actFinger && state.activeFret > 0;
+      const fretOffset = (i - actFinger) * fretW * 0.92;
+      const fx = Math.max(BOARD.x - 12, Math.min(BOARD.x + BOARD.w - 10, hx + fretOffset));
 
-      // Grounded contact shadow on fretboard
+      // Active finger locks directly onto the target string; resting fingers hover slightly above fretboard
+      const restY = Math.max(BOARD.y + 12, Math.min(BOARD.y + BOARD.h - 14, hy - 14 + (i - actFinger) * 6));
+      const fy = isAct ? targetY : restY;
+      const topY = Math.max(44, fy - 42);
+
+      // Grounded contact shadow on string/fretboard
       el("ellipse", {
-        cx: fx, cy: fy + 5, rx: isAct ? 12 : 9, ry: isAct ? 6 : 4,
-        fill: "rgba(35,20,32,0.34)"
+        cx: fx, cy: fy + 3, rx: isAct ? 12 : 8, ry: isAct ? 5 : 3.5,
+        fill: "rgba(35,20,32,0.32)"
       }, g);
 
-      // Finger body
+      // Articulated finger body
       el("path", {
-        d: `M ${fx - 10} ${topY} C ${fx - 12} ${(topY + fy) * 0.55}, ${fx - 9} ${fy - 6}, ${fx} ${fy + 2} C ${fx + 9} ${fy - 6}, ${fx + 12} ${(topY + fy) * 0.55}, ${fx + 10} ${topY} Z`,
+        d: `M ${fx - 9} ${topY} C ${fx - 10} ${(topY + fy) * 0.55}, ${fx - 8} ${fy - 5}, ${fx} ${fy + 1} C ${fx + 8} ${fy - 5}, ${fx + 10} ${(topY + fy) * 0.55}, ${fx + 9} ${topY} Z`,
         fill: "url(#skinGrad)", stroke: "#9c6d56", "stroke-width": 1.5
       }, g);
 
-      // Knuckle crease
-      el("path", {
-        d: `M ${fx - 6} ${topY + 26} Q ${fx} ${topY + 30} ${fx + 6} ${topY + 26}`,
-        fill: "none", stroke: "rgba(130,80,60,0.38)", "stroke-width": 1.4
-      }, g);
-
-      // Number badge on active fingertip
+      // Single badge on active fingertip (no duplicate overlapping circles)
       if (isAct) {
         const badgeColor = FINGER_COLORS[i] || "#ffbe5c";
-        el("circle", { cx: fx, cy: fy - 2, r: 9, fill: badgeColor, stroke: "#2d1f2e", "stroke-width": 1.5 }, g);
+        el("circle", { cx: targetX, cy: targetY, r: 11.5, fill: badgeColor, stroke: "#2d1f2e", "stroke-width": 2 }, g);
         const nt = el("text", {
-          x: fx, y: fy + 2, "text-anchor": "middle", "font-size": "10", "font-weight": "700", fill: "#261b26"
+          x: targetX, y: targetY + 4, "text-anchor": "middle", "font-size": "11.5", "font-weight": "700", fill: "#261b26"
         }, g);
         nt.textContent = String(i);
       }
+    }
+
+    if (state.activeFret === 0) {
+      el("circle", { cx: targetX, cy: targetY, r: 10, fill: "#fff3d6", stroke: "#2d1f2e", "stroke-width": 2 }, g);
+      const nt = el("text", {
+        x: targetX, y: targetY + 4, "text-anchor": "middle", "font-size": "11", "font-weight": "700", fill: "#261b26"
+      }, g);
+      nt.textContent = "0";
     }
   }
 
@@ -304,7 +289,7 @@ window.FretboardRenderer = (function () {
     drawDefs(svg);
     drawBoard(svg, onPluck);
     drawStrings(svg);
-    drawActiveMarker(svg);
+    drawSlideTrail(svg);
     drawLeftHand(svg);
   }
 
