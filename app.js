@@ -23,7 +23,7 @@
         bpm: 90,
         youtubeQuery: "LOSO guitar tab",
         sections: [{ name: "Intro", startIndex: 0 }],
-        notes: [{ s: 0, f: 0, finger: 0, chord: "E", section: "Intro", tech: "", dt: 1 }]
+        notes: [{ s: 0, f: 0, finger: 0, chord: "E", section: "Intro", tech: "", dt: 1, bar: 1, beat: 1 }]
       }];
 
   let currentSong = songs[0];
@@ -36,12 +36,22 @@
   let speed = 1;
   let timerId = null;
 
+  const BEATS_PER_BAR = 4;
   const fretboardSvg = $("fretboard-svg");
   const tabSvg = $("tab-svg");
   const songSelect = $("song-select");
 
   function clampString(s) {
     return Math.max(0, Math.min(5, Number.isFinite(s) ? s : 0));
+  }
+
+  function getBarBeat(idx, note) {
+    if (note && Number.isFinite(note.bar) && Number.isFinite(note.beat)) {
+      return { bar: note.bar, beat: note.beat };
+    }
+    const bar = Math.floor(idx / BEATS_PER_BAR) + 1;
+    const beat = (idx % BEATS_PER_BAR) + 1;
+    return { bar, beat };
   }
 
   function populateSongs() {
@@ -74,7 +84,7 @@
     const found = songs.find((s) => s.id === id) || songs[0];
     currentSong = found;
     stepIndex = 0;
-    bpm = found.bpm || 90;
+    bpm = found.bpm || 76;
     $("song-title").textContent = found.title;
     $("song-artist").textContent = found.artist;
     $("bpm-slider").value = bpm;
@@ -90,10 +100,14 @@
     const n = notes[stepIndex] || notes[0];
     const prev = stepIndex > 0 ? notes[stepIndex - 1] : null;
     const s = clampString(n.s);
+    const { bar, beat } = getBarBeat(stepIndex, n);
 
     $("badge-section").textContent = n.section || "Intro";
     $("badge-chord").textContent = `คอร์ด: ${n.chord || "-"}`;
-    $("step-indicator").textContent = `${stepIndex + 1} / ${notes.length}`;
+    if ($("badge-pos")) {
+      $("badge-pos").textContent = `ห้อง ${bar} • จังหวะ ${beat}/${BEATS_PER_BAR} (สาย ${6 - s} เฟรต ${n.f})`;
+    }
+    $("step-indicator").textContent = `ห้อง ${bar} | ${stepIndex + 1} / ${notes.length}`;
 
     try {
       window.FretboardRenderer.setTarget({ ...n, s });
@@ -104,7 +118,9 @@
     if (playSound) {
       try {
         window.TapAudio.playNote(s, n.f, n.tech || "", prev ? prev.f : null);
-        if (useMetro) window.TapAudio.playClick(stepIndex % 4 === 0);
+        if (useMetro) {
+          window.TapAudio.playClick(beat === 1);
+        }
       } catch (err) {
         reportError("Audio: " + err.message);
       }
@@ -124,9 +140,9 @@
     // Match hand3d.js: s = 0 is top (E), s = 5 is bottom (e)
     const names = ["E", "A", "D", "G", "B", "e"];
     const lineGap = 24;
-    const topY = 30;
+    const topY = 34;
     const playheadX = 240;
-    const stepW = 68;
+    const stepW = 74;
 
     const add = (tag, attrs = {}) => {
       const el = document.createElementNS(NS, tag);
@@ -149,17 +165,63 @@
       lbl.textContent = names[s];
     }
 
+    const notes = currentSong.notes || [];
+
+    // เส้นแบ่งห้อง (Bar lines) + เลขห้องด้านบน
+    let lastBar = null;
+    notes.forEach((n, idx) => {
+      const { bar, beat } = getBarBeat(idx, n);
+      const x = playheadX + (idx - stepIndex) * stepW;
+      if (x < 46 || x > 1075) return;
+
+      if (bar !== lastBar) {
+        lastBar = bar;
+        const barX = x - stepW * 0.45;
+        if (barX >= 46 && barX <= 1075) {
+          add("line", {
+            x1: barX,
+            y1: topY - 14,
+            x2: barX,
+            y2: topY + lineGap * 5 + 10,
+            stroke: "var(--card-border)",
+            "stroke-width": 1.8,
+            opacity: 0.55
+          });
+          const bt = add("text", {
+            x: barX + 6,
+            y: topY - 18,
+            "font-size": 11,
+            "font-weight": 700,
+            fill: "var(--text-sub)"
+          });
+          bt.textContent = `Bar ${bar}`;
+        }
+      }
+
+      // จุดบอกจังหวะเล็กๆ ข้างล่าง
+      const beatDot = add("text", {
+        x,
+        y: topY + lineGap * 5 + 22,
+        "font-size": 10,
+        "font-weight": idx === stepIndex ? 700 : 500,
+        "text-anchor": "middle",
+        fill: idx === stepIndex ? "var(--playhead)" : "var(--text-sub)"
+      });
+      beatDot.textContent = String(beat);
+    });
+
+    // Playhead
     add("line", {
       x1: playheadX,
-      y1: 12,
+      y1: 10,
       x2: playheadX,
-      y2: 168,
+      y2: 172,
       stroke: "var(--playhead)",
       "stroke-width": 4,
       "stroke-linecap": "round"
     });
 
-    const notes = currentSong.notes || [];
+    // Notes + technique connectors
     notes.forEach((n, idx) => {
       const s = clampString(n.s);
       const x = playheadX + (idx - stepIndex) * stepW;
@@ -189,253 +251,4 @@
         y: y - 12,
         width: 28,
         height: 24,
-        rx: 10,
-        fill: isActive ? "#ffbe5c" : (passed ? "#d5ced6" : "#2d1f2e"),
-        stroke: isActive ? "#2d1f2e" : "none",
-        "stroke-width": 2,
-        opacity: passed ? 0.55 : 1
-      });
-      const txt = add("text", {
-        x,
-        y: y + 5,
-        "font-size": 13,
-        "font-weight": 700,
-        "text-anchor": "middle",
-        fill: isActive || passed ? "#2d1f2e" : "#ffffff"
-      });
-      txt.textContent = String(n.f);
-    });
-  }
-
-  // ใช้ค่า dt ของโน้ตปัจจุบันเพื่อเว้นจังหวะตามช่องว่างจริงใน ASCII Tab
-  function getStepMs(note) {
-    const baseMs = (60000 / (bpm * speed)) * 0.5; // 1/8 note ที่ BPM ปัจจุบัน
-    const dt = note && Number.isFinite(note.dt) ? note.dt : 1;
-    const clamped = Math.max(0.35, Math.min(4, dt));
-    return Math.max(90, Math.round(baseMs * clamped));
-  }
-
-  function tick() {
-    if (!isPlaying) return;
-    const notes = currentSong.notes;
-    if (stepIndex + 1 < notes.length) {
-      stepIndex++;
-      applyCurrentNote(true);
-    } else if (isLoop) {
-      stepIndex = 0;
-      applyCurrentNote(true);
-    } else {
-      stopPlayback();
-      return;
-    }
-    timerId = setTimeout(tick, getStepMs(notes[stepIndex]));
-  }
-
-  function startPlayback() {
-    if (isPlaying) return;
-    isPlaying = true;
-    $("play-btn").textContent = "⏸ หยุด";
-    applyCurrentNote(true);
-    timerId = setTimeout(tick, getStepMs(currentSong.notes[stepIndex]));
-  }
-
-  function stopPlayback() {
-    isPlaying = false;
-    clearTimeout(timerId);
-    $("play-btn").textContent = "▶ เล่น";
-  }
-
-  function parseAsciiTab(raw, title) {
-    const allLines = raw
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.includes("|") || /^[-0-9hp\/\\bB\s]+$/.test(l));
-
-    const blocks = [];
-    for (let i = 0; i + 5 < allLines.length; ) {
-      const chunk = allLines.slice(i, i + 6);
-      if (chunk.every((l) => l.includes("|") || l.includes("-"))) {
-        blocks.push(chunk);
-        i += 6;
-      } else {
-        i += 1;
-      }
-    }
-    if (blocks.length === 0) return null;
-
-    const parsed = [];
-    let globalCol = 0;
-
-    blocks.forEach((six) => {
-      const maxLen = Math.max(...six.map((l) => l.length));
-      for (let col = 0; col < maxLen; col++) {
-        for (let row = 0; row < 6; row++) {
-          const line = six[row];
-          const ch = line[col];
-          if (!ch || !/\d/.test(ch)) continue;
-          if (col > 0 && /\d/.test(line[col - 1])) continue;
-
-          let num = ch;
-          if (col + 1 < line.length && /\d/.test(line[col + 1])) {
-            num += line[col + 1];
-          }
-
-          const prevChar = col > 0 ? line[col - 1] : "";
-          let tech = "";
-          if (/[hH]/.test(prevChar)) tech = "H";
-          else if (/[pP]/.test(prevChar)) tech = "P";
-          else if (prevChar === "/") tech = "/";
-          else if (prevChar === "\\") tech = "\\";
-          else if (/[bB]/.test(prevChar)) tech = "b";
-
-          const s = 5 - row;
-          const f = parseInt(num, 10);
-          parsed.push({
-            s,
-            f,
-            finger: f === 0 ? 0 : Math.min(4, Math.max(1, (f % 4) || 1)),
-            chord: "-",
-            section: "Imported",
-            tech,
-            _col: globalCol + col
-          });
-        }
-      }
-      globalCol += maxLen;
-    });
-
-    if (parsed.length === 0) return null;
-
-    // คำนวณระยะห่างคอลัมน์ระหว่างโน้ตติดกันแล้วแปลงเป็นค่า dt (สัดส่วนจังหวะ)
-    const diffs = [];
-    for (let i = 0; i < parsed.length - 1; i++) {
-      const d = parsed[i + 1]._col - parsed[i]._col;
-      if (d > 0) diffs.push(d);
-    }
-    const baseUnit = diffs.length > 0
-      ? Math.max(2, Math.min(...diffs.filter((d) => d >= 2).concat([3])))
-      : 3;
-
-    parsed.forEach((n, idx) => {
-      if (idx < parsed.length - 1) {
-        const d = parsed[idx + 1]._col - n._col;
-        // ถ้าคอลัมน์เดียวกัน (ตีพร้อมกัน/คอร์ด) ให้เดินต่อทันที; ถ้าห่างกันมากให้ลากยาวตามสัดส่วน
-        n.dt = d <= 0 ? 0.35 : Math.min(3.5, Math.max(0.5, d / baseUnit));
-      } else {
-        n.dt = 1.5;
-      }
-      delete n._col;
-    });
-
-    return {
-      id: "custom-" + Date.now(),
-      title: title || "แท็บที่นำเข้า",
-      artist: "Custom ASCII Tab",
-      bpm: 76,
-      youtubeQuery: title || "guitar tab",
-      sections: [{ name: "Imported", startIndex: 0 }],
-      notes: parsed
-    };
-  }
-
-  function animateLoop() {
-    try {
-      window.FretboardRenderer.render(fretboardSvg, (s, f) => {
-        const safeS = clampString(s);
-        window.TapAudio.playNote(safeS, f);
-        window.FretboardRenderer.setTarget({ s: safeS, f, finger: f === 0 ? 0 : 1, tech: "" });
-      });
-    } catch (err) {
-      reportError("Render loop: " + err.message);
-    }
-    requestAnimationFrame(animateLoop);
-  }
-
-  function bindEvents() {
-    songSelect.addEventListener("change", (e) => {
-      stopPlayback();
-      loadSong(e.target.value);
-    });
-
-    $("play-btn").addEventListener("click", () => (isPlaying ? stopPlayback() : startPlayback()));
-    $("reset-btn").addEventListener("click", () => {
-      stopPlayback();
-      stepIndex = 0;
-      applyCurrentNote(false);
-    });
-    $("loop-btn").addEventListener("click", (e) => {
-      isLoop = !isLoop;
-      e.target.textContent = `🔁 ลูป: ${isLoop ? "เปิด" : "ปิด"}`;
-    });
-    $("metro-btn").addEventListener("click", (e) => {
-      useMetro = !useMetro;
-      e.target.textContent = `🥁 เมโทรนอม: ${useMetro ? "เปิด" : "ปิด"}`;
-    });
-    $("toggle-hand").addEventListener("click", (e) => {
-      showHand = !showHand;
-      window.FretboardRenderer.setShowHand(showHand);
-      e.target.textContent = `✋ มือซ้าย 3D: ${showHand ? "เปิด" : "ปิด"}`;
-    });
-    $("theme-toggle").addEventListener("click", (e) => {
-      const dark = document.body.classList.toggle("theme-dark");
-      e.target.textContent = dark ? "Pastel Cartoon" : "Dark Studio";
-    });
-    $("bpm-slider").addEventListener("input", (e) => {
-      bpm = parseInt(e.target.value, 10);
-      $("bpm-val").textContent = bpm;
-    });
-    document.querySelectorAll(".speed-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.querySelectorAll(".speed-btn").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        speed = parseFloat(btn.dataset.speed);
-        const audio = $("real-audio");
-        if (audio) audio.playbackRate = speed;
-      });
-    });
-
-    $("audio-upload").addEventListener("change", (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const url = URL.createObjectURL(file);
-      const audio = $("real-audio");
-      audio.src = url;
-      audio.playbackRate = speed;
-      audio.volume = parseFloat($("audio-vol").value);
-      $("audio-name").textContent = file.name;
-      $("audio-bar").classList.remove("hidden");
-    });
-
-    $("audio-vol").addEventListener("input", (e) => {
-      $("real-audio").volume = parseFloat(e.target.value);
-    });
-
-    $("open-import").addEventListener("click", () => $("import-modal").classList.remove("hidden"));
-    $("import-cancel").addEventListener("click", () => $("import-modal").classList.add("hidden"));
-    $("import-confirm").addEventListener("click", () => {
-      const song = parseAsciiTab($("import-textarea").value, $("import-title").value.trim());
-      if (!song) {
-        reportError("ไม่สามารถแปลงแท็บได้ กรุณาวางแท็บครบ 6 สาย");
-        return;
-      }
-      songs.push(song);
-      populateSongs();
-      songSelect.value = song.id;
-      loadSong(song.id);
-      $("import-modal").classList.add("hidden");
-    });
-  }
-
-  function init() {
-    populateSongs();
-    bindEvents();
-    loadSong(songs[0].id);
-    requestAnimationFrame(animateLoop);
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
-  }
-})();
+        rx
