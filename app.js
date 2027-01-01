@@ -205,43 +205,75 @@
   }
 
   function parseAsciiTab(raw, title) {
-    const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.includes("|") || l.includes("-"));
-    if (lines.length < 6) return null;
-    const six = lines.slice(0, 6);
+  const allLines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.includes("|") || /^[-0-9hp\/\\bB\s]+$/.test(l));
+
+  // แบ่งเป็นบล็อกละ 6 สาย เพื่อรองรับแท็บยาวๆ หลายบรรทัด/หลายห้อง
+  const blocks = [];
+  for (let i = 0; i + 5 < allLines.length; ) {
+    const chunk = allLines.slice(i, i + 6);
+    if (chunk.every((l) => l.includes("|") || l.includes("-"))) {
+      blocks.push(chunk);
+      i += 6;
+    } else {
+      i += 1;
+    }
+  }
+
+  if (blocks.length === 0) return null;
+
+  const parsed = [];
+  blocks.forEach((six) => {
     const maxLen = Math.max(...six.map((l) => l.length));
-    const parsed = [];
     for (let col = 0; col < maxLen; col++) {
       for (let row = 0; row < 6; row++) {
-        const ch = six[row][col];
-        if (ch && /\d/.test(ch)) {
-          let num = ch;
-          if (six[row][col + 1] && /\d/.test(six[row][col + 1])) {
-            num += six[row][col + 1];
-          }
-          const prevChar = six[row][col - 1] || "";
-          let tech = "";
-          if (/[hH]/.test(prevChar)) tech = "H";
-          else if (/[pP]/.test(prevChar)) tech = "P";
-          else if (prevChar === "/") tech = "/";
-          else if (prevChar === "\\") tech = "\\";
-          else if (/[bB]/.test(prevChar)) tech = "b";
-          const s = 5 - row; // row 0 is high e (5)
-          const f = parseInt(num, 10);
-          parsed.push({ s, f, finger: f === 0 ? 0 : Math.min(4, Math.max(1, (f % 4) || 1)), chord: "-", section: "Imported", tech });
+        const line = six[row];
+        const ch = line[col];
+        if (!ch || !/\d/.test(ch)) continue;
+
+        // ข้ามหลักที่ 2 ของเลข 2 หลัก (เช่น 12, 15, 17)
+        if (col > 0 && /\d/.test(line[col - 1])) continue;
+
+        let num = ch;
+        if (col + 1 < line.length && /\d/.test(line[col + 1])) {
+          num += line[col + 1];
         }
+
+        const prevChar = col > 0 ? line[col - 1] : "";
+        let tech = "";
+        if (/[hH]/.test(prevChar)) tech = "H";
+        else if (/[pP]/.test(prevChar)) tech = "P";
+        else if (prevChar === "/") tech = "/";
+        else if (prevChar === "\\") tech = "\\";
+        else if (/[bB]/.test(prevChar)) tech = "b";
+
+        const s = 5 - row; // แถว 0 = สาย 1 (e), แถว 5 = สาย 6 (E)
+        const f = parseInt(num, 10);
+        parsed.push({
+          s,
+          f,
+          finger: f === 0 ? 0 : Math.min(4, Math.max(1, (f % 4) || 1)),
+          chord: "-",
+          section: "Imported",
+          tech
+        });
       }
     }
-    if (parsed.length === 0) return null;
-    return {
-      id: "custom-" + Date.now(),
-      title: title || "แท็บที่นำเข้า",
-      artist: "Custom ASCII Tab",
-      bpm: 96,
-      youtubeQuery: title || "guitar tab",
-      sections: [{ name: "Imported", startIndex: 0 }],
-      notes: parsed
-    };
-  }
+  });
+
+  if (parsed.length === 0) return null;
+  return {
+    id: "custom-" + Date.now(),
+    title: title || "แท็บที่นำเข้า",
+    artist: "Custom ASCII Tab",
+    bpm: 84,
+    youtubeQuery: title || "guitar tab",
+    sections: [{ name: "Imported", startIndex: 0 }],
+    notes: parsed
+  };
+}
 
   function animateLoop() {
     try {
